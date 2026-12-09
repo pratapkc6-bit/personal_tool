@@ -1,127 +1,18 @@
-import { PrismaAdapter } from "@next-auth/prisma-adapter";
-import type { NextAuthOptions } from "next-auth";
-import GoogleProvider from "next-auth/providers/google";
-import { db } from "@/lib/db";
+import type {NextAuthOptions} from "next-auth";
+import {getServerSession} from "next-auth";
+import Google from "next-auth/providers/google";
+import {PrismaAdapter} from "@next-auth/prisma-adapter";
+import {db} from "@/lib/db";
 
-const PRODUCTION_URL = "https://pratap-personal-secretary-ksuyanpks-projects.vercel.app";
-const GOOGLE_CALLBACK_URL = `${PRODUCTION_URL}/api/auth/callback/google`;
-
-if (process.env.VERCEL_ENV === "production") {
-  process.env.NEXTAUTH_URL = PRODUCTION_URL;
-}
-
-const googleScopes = [
-  "openid",
-  "email",
-  "profile",
-  "https://www.googleapis.com/auth/gmail.readonly",
-  "https://www.googleapis.com/auth/gmail.compose",
-  "https://www.googleapis.com/auth/calendar.events",
-  "https://www.googleapis.com/auth/drive.readonly",
-].join(" ");
-
-export const runtimeAuthConfigured = Boolean(
-  process.env.DATABASE_URL &&
-  process.env.NEXTAUTH_SECRET &&
-  process.env.GOOGLE_CLIENT_ID &&
-  process.env.GOOGLE_CLIENT_SECRET
-);
-
-const baseAdapter = PrismaAdapter(db);
-type LinkAccountInput = Parameters<NonNullable<typeof baseAdapter.linkAccount>>[0];
-
-const safeAdapter: NonNullable<NextAuthOptions["adapter"]> = {
-  ...baseAdapter,
-  async linkAccount(account: LinkAccountInput) {
-    const {
-      userId,
-      type,
-      provider,
-      providerAccountId,
-      refresh_token,
-      access_token,
-      expires_at,
-      token_type,
-      scope,
-      id_token,
-      session_state,
-    } = account;
-
-    return baseAdapter.linkAccount!({
-      userId,
-      type,
-      provider,
-      providerAccountId,
-      refresh_token,
-      access_token,
-      expires_at,
-      token_type,
-      scope,
-      id_token,
-      session_state,
-    });
-  },
+export const liveEnabled=process.env.ZORO_LIVE_ENABLED==="true" && Boolean(process.env.DATABASE_URL&&process.env.NEXTAUTH_SECRET&&process.env.GOOGLE_CLIENT_ID&&process.env.GOOGLE_CLIENT_SECRET&&process.env.NEXTAUTH_URL);
+const base=PrismaAdapter(db);
+export const options:NextAuthOptions={
+  secret:process.env.NEXTAUTH_SECRET||"disabled-preview-only",
+  providers:liveEnabled?[Google({clientId:process.env.GOOGLE_CLIENT_ID!,clientSecret:process.env.GOOGLE_CLIENT_SECRET!,authorization:{params:{scope:"openid email profile https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/calendar.events",access_type:"offline",prompt:"consent"}}})]:[],
+  ...(liveEnabled?{adapter:{...base,async linkAccount(account){const {userId,type,provider,providerAccountId,refresh_token,access_token,expires_at,token_type,scope,id_token,session_state}=account;return base.linkAccount!({userId,type,provider,providerAccountId,refresh_token,access_token,expires_at,token_type,scope,id_token,session_state});}},session:{strategy:"database" as const}}:{session:{strategy:"jwt" as const}}),
+  callbacks:{
+    async session({session,user}){if(session.user&&user?.id)Object.assign(session.user,{id:user.id});return session;},
+    async signIn({user,account}){if(liveEnabled&&account?.provider==="google"&&user.id){await db.account.updateMany({where:{userId:user.id,provider:"google",providerAccountId:account.providerAccountId},data:{access_token:account.access_token,refresh_token:account.refresh_token||undefined,expires_at:account.expires_at,scope:account.scope}});}return liveEnabled;}
+  }
 };
-
-const providers = runtimeAuthConfigured
-  ? [
-      GoogleProvider({
-        clientId: process.env.GOOGLE_CLIENT_ID!,
-        clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
-        authorization: {
-          params: {
-            scope: googleScopes,
-            access_type: "offline",
-            prompt: "consent",
-            include_granted_scopes: "true",
-            redirect_uri:
-              process.env.VERCEL_ENV === "production"
-                ? GOOGLE_CALLBACK_URL
-                : undefined,
-          },
-        },
-        token:
-          process.env.VERCEL_ENV === "production"
-            ? {
-                params: {
-                  redirect_uri: GOOGLE_CALLBACK_URL,
-                },
-              }
-            : undefined,
-      }),
-    ]
-  : [];
-
-export const authOptions: NextAuthOptions = {
-  ...(runtimeAuthConfigured
-    ? {
-        adapter: safeAdapter,
-        session: { strategy: "database" as const },
-      }
-    : {
-        session: { strategy: "jwt" as const },
-      }),
-  secret: runtimeAuthConfigured
-    ? process.env.NEXTAUTH_SECRET
-    : "personal-secretary-auth-disabled-until-configured",
-  providers,
-  callbacks: {
-    async session({ session, user, token }) {
-      if (session.user) session.user.id = user?.id ?? token?.sub ?? "";
-      return session;
-    },
-    async redirect({ url }) {
-      if (process.env.VERCEL_ENV === "production") {
-        if (url.startsWith("/")) return `${PRODUCTION_URL}${url}`;
-        try {
-          if (new URL(url).origin === PRODUCTION_URL) return url;
-        } catch {}
-        return PRODUCTION_URL;
-      }
-      return url;
-    },
-  },
-  pages: {
-    signIn: "/connections",
-  },
-};
+export async function identity(){if(!liveEnabled)return null;const s=await getServerSession(options);const u=s?.user as ({id?:string;name?:string|null;email?:string|null}|undefined);return u?.id?{id:u.id,name:u.name||"Operator"}:null;}

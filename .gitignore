@@ -1,8 +1,5 @@
-.next
-node_modules
-.env
-.env.local
-.vercel
-*.log
-.DS_Store
-prisma/dev.db
+.next/
+node_modules/
+.env*
+!.env.example
+*.tsbuildinfo

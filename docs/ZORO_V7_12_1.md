@@ -1,3 +1,0 @@
-# Zoro 7.12.1 — session recovery
-
-The assistant page previously mounted a ready-looking chat even when there was no authenticated session; the API correctly returned 401. The page now gates private functionality on authenticated server identity and provides Google reauthentication with a return to /assistant. In-flight session expiration is handled by chat and the voice orb, without bypassing authentication or retrying writes. Local chat history is scoped to account ID; legacy unscoped browser transcripts are not automatically loaded. Saved tasks, reminders, notes and other server records are unchanged. No database migration or new credentials. Live login must be tested with the owner's browser.
