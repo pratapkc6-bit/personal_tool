@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import type { AssistantSettings } from "@/lib/assistant-settings";
 import type { PendingAction } from "@/lib/intelligence/assistant-contract";
+import { AssistantSessionGate } from "@/components/assistant-session-gate";
 import { MissionPanel } from "@/components/mission-panel";
 import pkg from "@/package.json";
 
@@ -135,7 +136,9 @@ function renderMessageText(text: string) {
   );
 }
 
-export function AssistantChat({ settings }: { settings: AssistantSettings }) {
+export function AssistantChat({ settings, accountId }: { settings: AssistantSettings; accountId: string }) {
+  const chatStorage = CHAT_STORAGE + ":" + accountId;
+  const [sessionBlocked, setSessionBlocked] = useState<"signin" | "configuration" | "unavailable" | null>(null);
   const wakeWord = settings.wakeWord.trim();
   const wakeWordLower = wakeWord.toLowerCase();
   const freshConversation = (): Message[] => [];
@@ -170,7 +173,7 @@ export function AssistantChat({ settings }: { settings: AssistantSettings }) {
 
   useEffect(() => {
     try {
-      const saved = window.localStorage.getItem(CHAT_STORAGE);
+      const saved = window.localStorage.getItem(chatStorage);
       if (saved) {
         const parsed = JSON.parse(saved) as Message[];
         if (
@@ -193,7 +196,7 @@ export function AssistantChat({ settings }: { settings: AssistantSettings }) {
     conversationEnd.current?.scrollIntoView({ block: "nearest" });
     if (!hydrated) return;
     try {
-      window.localStorage.setItem(CHAT_STORAGE, JSON.stringify(messages.slice(-40)));
+      window.localStorage.setItem(chatStorage, JSON.stringify(messages.slice(-40)));
     } catch {
       // Ignore storage limits/private mode.
     }
@@ -276,7 +279,7 @@ export function AssistantChat({ settings }: { settings: AssistantSettings }) {
     setSuggestions(QUICK_PROMPTS);
     resetComposer();
     try {
-      window.localStorage.removeItem(CHAT_STORAGE);
+      window.localStorage.removeItem(chatStorage);
     } catch {
       // Ignore storage restrictions.
     }
@@ -382,7 +385,7 @@ export function AssistantChat({ settings }: { settings: AssistantSettings }) {
 
   async function send(valueOverride?: string, fromVoice = false) {
     const value = (valueOverride ?? input).trim();
-    if (!value || busyRef.current) return;
+    if (!value || busyRef.current || sessionBlocked) return;
 
     const normalizedCommand = value.toLowerCase().replace(/[.!?]/g, "").trim();
 
@@ -444,6 +447,16 @@ export function AssistantChat({ settings }: { settings: AssistantSettings }) {
       });
 
       const data = await res.json().catch(() => ({}));
+      if (res.status === 401 || data.code === "AUTH_CONFIGURATION" || data.code === "AUTH_UNAVAILABLE") {
+        stopVoiceMode();
+        setPendingAction(null);
+        setConfirmationToken(null);
+        setChoices([]);
+        setSessionBlocked(res.status === 401 ? "signin" : data.code === "AUTH_CONFIGURATION" ? "configuration" : "unavailable");
+        setBusy(false);
+        busyRef.current = false;
+        return;
+      }
       const reply = data.message || data.error || "Something went wrong.";
 
       setMessages((current) => [
@@ -616,7 +629,7 @@ export function AssistantChat({ settings }: { settings: AssistantSettings }) {
   }
 
   async function confirmAction() {
-    if (!pendingAction || !confirmationToken || busyRef.current) return;
+    if (!pendingAction || !confirmationToken || busyRef.current || sessionBlocked) return;
 
     setBusy(true);
     busyRef.current = true;
@@ -629,6 +642,16 @@ export function AssistantChat({ settings }: { settings: AssistantSettings }) {
         body: JSON.stringify({ confirmationToken }),
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 401 || data.code === "AUTH_CONFIGURATION" || data.code === "AUTH_UNAVAILABLE") {
+        stopVoiceMode();
+        setPendingAction(null);
+        setConfirmationToken(null);
+        setChoices([]);
+        setSessionBlocked(res.status === 401 ? "signin" : data.code === "AUTH_CONFIGURATION" ? "configuration" : "unavailable");
+        setBusy(false);
+        busyRef.current = false;
+        return;
+      }
       const reply =
         data.message ||
         data.error ||
@@ -710,6 +733,8 @@ export function AssistantChat({ settings }: { settings: AssistantSettings }) {
     if (!value) return "";
     return new Date(value).toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit" });
   }
+
+  if (sessionBlocked) return <AssistantSessionGate reason={sessionBlocked} />;
 
   const commandStatus =
     pendingAction ? "Waiting for approval"

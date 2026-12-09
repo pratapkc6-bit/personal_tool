@@ -1,6 +1,6 @@
 import { getServerSession } from "next-auth";
 import { NextRequest, NextResponse } from "next/server";
-import { authOptions } from "@/lib/auth";
+import { authOptions, runtimeAuthConfigured } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { getGoogleServices } from "@/lib/google";
 import { buildAssistantContext } from "@/lib/intelligence/context-builder";
@@ -730,8 +730,10 @@ async function prepareWorkflow(userId: string, request: string) {
 }
 
 export async function GET() {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!runtimeAuthConfigured) return NextResponse.json({ error: "Zoro authentication is not configured. Open Connections.", code: "AUTH_CONFIGURATION" }, { status: 503, headers: {"Cache-Control":"no-store"} });
+  const session = await getServerSession(authOptions).catch(() => undefined);
+  if (session === undefined) return NextResponse.json({error:"Session service unavailable. Try again.",code:"AUTH_UNAVAILABLE"},{status:503,headers:{"Cache-Control":"no-store"}});
+  if (!session?.user?.id) return NextResponse.json({ error: "Your Zoro session has expired or is missing. Sign in again to continue.", code: "AUTH_REQUIRED" }, { status: 401, headers: {"Cache-Control":"no-store"} });
   try {
     const context = await buildAssistantContext(session.user.id);
     return NextResponse.json({ mission: buildMission(context) }, { headers: { "Cache-Control": "no-store" } });
@@ -741,8 +743,10 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!runtimeAuthConfigured) return NextResponse.json({ error: "Zoro authentication is not configured. Open Connections.", code: "AUTH_CONFIGURATION" }, { status: 503, headers: {"Cache-Control":"no-store"} });
+  const session = await getServerSession(authOptions).catch(() => undefined);
+  if (session === undefined) return NextResponse.json({error:"Session service unavailable. Try again.",code:"AUTH_UNAVAILABLE"},{status:503,headers:{"Cache-Control":"no-store"}});
+  if (!session?.user?.id) return NextResponse.json({ error: "Your Zoro session has expired or is missing. Sign in again to continue.", code: "AUTH_REQUIRED" }, { status: 401, headers: {"Cache-Control":"no-store"} });
   try {
     const parsed = requestSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return NextResponse.json({ error: "Send a message up to 4,000 characters, or confirm the latest preview." }, { status: 400 });

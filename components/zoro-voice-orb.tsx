@@ -2,6 +2,7 @@
 
 import { stepSummary } from "@/lib/intelligence/workflow";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Crosshair, Mic, ShieldCheck, Square, X } from "lucide-react";
 import {
@@ -141,6 +142,7 @@ export function ZoroVoiceOrb() {
   const [settings, setSettings] = useState<AssistantSettings>(DEFAULT_ASSISTANT_SETTINGS);
   const settingsRef = useRef<AssistantSettings>(DEFAULT_ASSISTANT_SETTINGS);
   const [active, setActive] = useState(false);
+  const [loginRequired, setLoginRequired] = useState(false);
   const activeRef = useRef(false);
   const [phase, setPhase] = useState<VoicePhase>("idle");
   const [status, setStatus] = useState("Tap to speak with Zoro");
@@ -243,6 +245,17 @@ export function ZoroVoiceOrb() {
     }
   }
 
+  function blockForLogin() {
+    pendingActionRef.current = null;
+    confirmationTokenRef.current = null;
+    historyRef.current = [];
+    try { window.sessionStorage.removeItem(HISTORY_KEY); } catch {}
+    closeSession();
+    setLoginRequired(true);
+    setPhase("error");
+    setStatus("Sign in to use Zoro");
+  }
+
   async function processResponse(data: AssistantResponse) {
     const reply = data.message || data.error || "I couldn't complete that. Please try again.";
     appendHistory("assistant", reply);
@@ -286,6 +299,8 @@ export function ZoroVoiceOrb() {
           history: priorHistory,
         }),
       });
+      if (response.status === 401) { blockForLogin(); return; }
+      if (!response.ok) { pendingActionRef.current = null; confirmationTokenRef.current = null; speak("Zoro could not complete or verify this request. Check your connection and any affected tool before retrying.", false); return; }
       const data = await response.json().catch(() => ({})) as AssistantResponse;
       await processResponse(data);
     } catch {
@@ -310,6 +325,8 @@ export function ZoroVoiceOrb() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ confirmationToken: token }),
       });
+      if (response.status === 401) { blockForLogin(); return; }
+      if (!response.ok) { pendingActionRef.current = null; confirmationTokenRef.current = null; speak("Zoro could not complete or verify this request. Check your connection and any affected tool before retrying.", false); return; }
       const data = await response.json().catch(() => ({})) as AssistantResponse;
       pendingActionRef.current = null;
       confirmationTokenRef.current = null;
@@ -433,7 +450,15 @@ export function ZoroVoiceOrb() {
     }
   }
 
-  function openSession() {
+  async function openSession() {
+    if (!activeRef.current) {
+      try {
+        const response = await fetch("/api/assistant/session", {cache:"no-store",credentials:"same-origin"});
+        if (response.status === 401) { blockForLogin(); return; }
+        if (!response.ok) {setPhase("error");setStatus("Session unavailable. Open Connections.");return;}
+        setLoginRequired(false);
+      } catch {setPhase("error");setStatus("Session unavailable. Try again.");return;}
+    }
     if (activeRef.current) {
       if (phase === "speaking") {
         window.speechSynthesis?.cancel();
@@ -525,6 +550,7 @@ export function ZoroVoiceOrb() {
 
   return (
     <>
+      {loginRequired && <Link href="/assistant" className="zoro-presence-toast" role="status">Sign in to reconnect Zoro</Link>}
       <button
         type="button"
         className={"zoro-weapon-orb phase-" + phase + (active ? " is-active" : "")}
