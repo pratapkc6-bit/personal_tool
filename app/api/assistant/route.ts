@@ -25,6 +25,7 @@ import {
   noteSearchTerms,
 } from "@/lib/intelligence/assistant-notes";
 import { answerPatro, isPatroIntent } from "@/lib/intelligence/patro-assistant";
+import { scopedRequest, parseTaskTransition, matchingTasks, isCommandBriefing } from "@/lib/intelligence/conversation-router";
 
 export const maxDuration = 60;
 
@@ -35,27 +36,8 @@ type DeleteReminderPendingAction = Extract<PendingAction, { type: "DELETE_REMIND
 type DeleteNotePendingAction = Extract<PendingAction, { type: "DELETE_NOTE" }>;
 type AssistantChoice = { label: string; value: string };
 
-function contextualRequest(
-  message: string,
-  history: AssistantHistoryMessage[],
-  anchor: RegExp,
-) {
-  const current = normalizeAssistantInput(message);
-  if (anchor.test(current)) return message;
-  if (current.split(/\s+/).filter(Boolean).length > 20) return message;
-
-  const userTurns = history
-    .filter((item) => item.role === "user")
-    .slice(-8);
-  let anchorIndex = -1;
-  for (let index = userTurns.length - 1; index >= 0; index--) {
-    if (anchor.test(normalizeAssistantInput(userTurns[index].text))) {
-      anchorIndex = index;
-      break;
-    }
-  }
-  if (anchorIndex < 0) return message;
-  return [...userTurns.slice(anchorIndex).map((item) => item.text), message].join(" ");
+function contextualRequest(message: string, history: AssistantHistoryMessage[], anchor: RegExp) {
+  return scopedRequest(message, history, anchor);
 }
 
 function isTaskListIntent(message: string) {
@@ -69,7 +51,7 @@ function isCalendarAgendaIntent(message: string) {
   return (
     /\b(what(?:'s| is)?|show|list|check|tell me|do i have)\b.*\b(calendar|schedule|agenda|events?)\b/i.test(understood)
     || /\b(calendar|schedule|agenda)\b.*\b(today|tomorrow|this morning|this afternoon|tonight)\b/i.test(understood)
-  ) && !/\b(add|create|schedule|book|set|put|move|delete|remove)\b/i.test(understood);
+  ) && !/^(?:please\s+)?(?:add|create|schedule|book|set|put|move|delete|remove)\b/i.test(understood);
 }
 
 function hasExplicitTime(message: string) {
@@ -185,7 +167,7 @@ async function reminderUpdateResolution(
     take: 50,
   });
   if (!reminders.length) {
-    return updateVerb.test(current) || shortFollowUp ? { message: "You do not have an open reminder to update." } : null;
+    return updateVerb.test(current) && /\b(reminder|alarm)\b/i.test(current) ? { message: "You do not have an open reminder to update." } : null;
   }
 
   const recentHistory = history.slice(-16);
@@ -656,6 +638,53 @@ async function gmailSummary(userId: string) {
   };
 }
 
+async function commandBriefing(userId: string) {
+  const now = new Date();
+  const horizon = new Date(now.getTime() + 24 * 60 * 60_000);
+  const [agenda, tasks, reminders, emails] = await Promise.allSettled([
+    calendarAgenda(userId, "today"),
+    db.task.findMany({ where: { userId, status: { in: ["OPEN", "WAITING"] } }, orderBy: [{ dueAt: "asc" }, { createdAt: "desc" }], take: 8 }),
+    db.reminder.findMany({ where: { userId, status: { in: ["OPEN", "FIRED"] }, OR: [{ snoozedUntil: { lte: horizon } }, { snoozedUntil: null, remindAt: { lte: horizon } }] }, orderBy: { remindAt: "asc" }, take: 8 }),
+    db.emailIntelligence.findMany({ where: { userId, requiresAction: true }, orderBy: { processedAt: "desc" }, take: 5 }),
+  ]);
+  const lines = ["Your command briefing", "Calendar", agenda.status === "fulfilled" ? agenda.value.message : "Calendar unavailable; your availability is unknown.",
+    "Tasks", tasks.status === "fulfilled" ? tasks.value.map(t => "• " + t.priority + ": " + t.title + (t.dueAt ? " — " + formatZoroDateTime(t.dueAt) : "")).join("\n") || "No open tasks." : "Tasks unavailable.",
+    "Reminders (next 24 hours and overdue)", reminders.status === "fulfilled" ? reminders.value.map(r => "• " + r.title + " — " + formatZoroDateTime(r.snoozedUntil || r.remindAt, r.timezone || undefined)).join("\n") || "No reminders due in this window." : "Reminders unavailable.",
+    "Emails requiring action (stored scan results)", emails.status === "fulfilled" ? emails.value.map(e => "• " + e.importance + ": " + (e.subject || "No subject")).join("\n") || "No action emails in stored scan results." : "Email intelligence unavailable.",
+    "Say 'check my emails' to refresh Gmail. No changes were made."];
+  return { message: lines.join("\n\n"), engine: "tool", tool: "command_briefing", suggestedPrompts: ["Plan my day", "Check my urgent emails", "Show my tasks"] };
+}
+
+async function transitionTask(userId: string, command: NonNullable<ReturnType<typeof parseTaskTransition>>) {
+  const sourceStatus = command.status === "OPEN" ? (["COMPLETED"] as const) : (["OPEN", "WAITING"] as const);
+  const tasks = await db.task.findMany({ where: { userId, status: { in: [...sourceStatus] }, ...(command.query ? { title: { contains: command.query, mode: "insensitive" as const } } : {}) }, orderBy: { updatedAt: "desc" }, take: 101 });
+  const matches = matchingTasks(tasks, command.query);
+  const verb = command.status === "OPEN" ? "Reopen" : "Complete";
+  if (!matches.length) return { message: "No matching task in the relevant status. Nothing was changed." };
+  if (!command.query || matches.length !== 1 || tasks.length === 101) {
+    const uniqueTitles = [...new Set(matches.map(t => t.title))].filter(title => matches.filter(t => t.title.toLowerCase() === title.toLowerCase()).length === 1);
+    return { message: "Specify a unique task title to " + verb.toLowerCase() + ". No changes made. If titles are identical, use the Tasks page.", choices: uniqueTitles.slice(0, 6).map(title => ({ label: title, value: verb + ' task "' + title + '"' })) };
+  }
+  const selected = matches[0];
+  const updated = await db.task.updateMany({ where: { id: selected.id, userId, status: selected.status, updatedAt: selected.updatedAt }, data: { status: command.status } });
+  if (!updated.count) return { message: "The task changed before I could update it. Ask again to refresh the result." };
+  await audit({ userId, action: "TASK_STATUS_UPDATED", source: "Assistant", sourceRef: selected.id, previousState: { status: selected.status }, newState: { status: command.status }, result: "SUCCESS" });
+  await activity({ userId, type: "ASSISTANT", summary: verb + " task: " + selected.title, details: { taskId: selected.id } });
+  return { message: (command.status === "OPEN" ? "Reopened" : "Completed") + ' task "' + selected.title + '".' };
+}
+
+async function calendarConflictNotice(userId: string, action: CalendarPendingAction) {
+  try {
+    const { calendar } = await getGoogleServices(userId);
+    const response = await calendar.events.list({ calendarId: "primary", timeMin: action.start, timeMax: action.end, singleEvents: true, maxResults: 50 });
+    const conflicts = (response.data.items || []).filter(event => event.status !== "cancelled" && event.transparency !== "transparent" && !event.attendees?.some(a => a.self && a.responseStatus === "declined"));
+    if (conflicts.length) return " Calendar warning: " + conflicts.length + (response.data.nextPageToken ? "+" : "") + " overlapping event(s): " + conflicts.slice(0, 3).map(e => e.summary || "Busy").join(", ") + ". Confirm only if intended.";
+    return response.data.nextPageToken ? " Calendar results were incomplete; availability is uncertain." : " No overlapping events found on your primary calendar.";
+  } catch {
+    return " I could not verify calendar conflicts. Review the time before confirming.";
+  }
+}
+
 export async function GET() {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -687,14 +716,19 @@ export async function POST(request: NextRequest) {
     if (/^(confirm|confirmed|approve|approved|yes|yes please|do it|go ahead)[.!\s]*$/i.test(understood)) {
       const action = await consumeLatestConfirmation(session.user.id);
       if (action) return NextResponse.json({ ...await executeAction(session.user.id, action), engine: "action" });
+      return NextResponse.json({ message: "There is no pending action to confirm. Tell me what you would like to do.", engine: "local" });
     }
 
     if (/^(cancel|cancel it|no|never mind|nevermind|stop)[.!\s]*$/i.test(understood)) {
       const cleared = await db.setting.deleteMany({ where: { userId: session.user.id, key: "assistant_pending_action" } });
-      if (cleared.count) return NextResponse.json({ message: "Cancelled. I did not change anything.", engine: "action" });
+      return NextResponse.json({ message: cleared.count ? "Cancelled. I did not change anything." : "Okay. No action was pending.", engine: "action" });
     }
 
     await db.setting.deleteMany({ where: { userId: session.user.id, key: "assistant_pending_action" } });
+
+    if (isCommandBriefing(message)) return NextResponse.json(await commandBriefing(session.user.id));
+    const taskTransition = parseTaskTransition(message);
+    if (taskTransition) return NextResponse.json({ ...await transitionTask(session.user.id, taskTransition), engine: "tool", tool: "task_status" });
 
     const patroAnchor = /\b(nepali\s+(?:patro|calendar|date)|patro|bikram\s+sambat|bs\s+date|tithi|nepali\s+festival)\b/i;
     const patroRequest = contextualRequest(message, history, patroAnchor);
@@ -709,7 +743,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ message: answerPatro(relativePatroRequest), engine: "tool", tool: "nepali_patro" });
     }
 
-    if (isGmailScanIntent(message)) {
+    if (isGmailScanIntent(message) && !/^(?:please\s+)?(?:send|draft|write|prepare)\b/i.test(understood)) {
       const result = await gmailSummary(session.user.id);
       return NextResponse.json({ message: result.message, engine: "tool", tool: "gmail", suggestedPrompts: ["Which email should I handle first?", "Draft an email reply", "What should I do now?"] });
     }
@@ -807,13 +841,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ message: reminderUpdate.message, engine: "tool", tool: "reminders" });
     }
     if (reminderUpdate?.action) {
-      if (reminderUpdate.confirmed) {
-        return NextResponse.json({
-          ...await executeAction(session.user.id, reminderUpdate.action),
-          engine: "action",
-          tool: "update_reminder",
-        });
-      }
       return NextResponse.json({
         message: `Ready to update "${reminderUpdate.action.title}".`,
         ...await prepareConfirmation(session.user.id, reminderUpdate.action),
@@ -892,8 +919,9 @@ export async function POST(request: NextRequest) {
           : action.type === "CREATE_CALENDAR_EVENT"
             ? "schedule this event"
             : "perform this action";
+      const conflictNotice = action.type === "CREATE_CALENDAR_EVENT" ? await calendarConflictNotice(session.user.id, action) : "";
       return NextResponse.json({
-        message: `I’m ready to ${label}. Review the details and confirm.`,
+        message: `I’m ready to ${label}. Review the details and confirm.${conflictNotice}`,
         ...await prepareConfirmation(session.user.id, action),
         engine: "tool",
         tool: action.type.toLowerCase(),
@@ -912,7 +940,7 @@ export async function POST(request: NextRequest) {
       message: cloud?.text || localAnswer,
       engine: cloud ? "openai" : "local",
       model: cloud?.model,
-      suggestedPrompts: ["Check my urgent emails", "Plan my day around my calendar", "Show my reminders", "What should I do now and why?"],
+      suggestedPrompts: ["Daily command briefing", "Check my urgent emails", "Plan my day around my calendar", "Show my reminders"],
     });
   } catch (error) {
     console.error("Assistant request failed", error);
