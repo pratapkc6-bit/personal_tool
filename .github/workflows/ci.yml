@@ -1,9 +1,9 @@
 name: Zoro Rebuild CI
 on:
   push:
-    branches: [zoro-rebuild]
+    branches: [main, zoro-rebuild]
   pull_request:
-    branches: [zoro-rebuild]
+    branches: [main, zoro-rebuild]
 jobs:
   verify:
     runs-on: ubuntu-latest

@@ -1,6 +1,6 @@
 # Zoro Command 8.0.0 — clean-room rebuild
 
-A brand-new mobile-first Next.js application. All old app source, routes and styles are replaced on this branch; the Prisma schema alone is retained for data compatibility. Production main remains unchanged.
+A brand-new mobile-first Next.js application. All old app source, routes and styles are replaced on this branch; the Prisma schema alone is retained for data compatibility. The previous production source remains recoverable from Git history and the backup branch pre-rebuild-v7.
 
 ## Run and inspect
 npm install --legacy-peer-deps
