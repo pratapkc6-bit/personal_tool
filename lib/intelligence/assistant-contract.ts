@@ -7,7 +7,7 @@ const emailFields = {
   message: z.string().trim().min(1).max(50000),
 };
 
-export const pendingActionSchema = z.discriminatedUnion("type", [
+const singleActionSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("CREATE_TASK"),
     title: z.string().trim().min(1).max(240),
@@ -67,6 +67,14 @@ export const pendingActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("SYNC_MYOB_ROSTER") }).strict(),
 ]);
 
+export const workflowStepsSchema = z.array(singleActionSchema).min(1).max(6).refine(
+  steps => steps.every(step => step.type === "CREATE_TASK" || step.type === "CREATE_REMINDER" || step.type === "CREATE_NOTE"),
+  "Workflows may only create tasks, reminders and notes."
+);
+export const pendingActionSchema = z.union([
+  singleActionSchema,
+  z.object({ type: z.literal("EXECUTE_WORKFLOW"), steps: workflowStepsSchema }).strict(),
+]);
 export type PendingAction = z.infer<typeof pendingActionSchema>;
 
 export const requestSchema = z.object({

@@ -9,7 +9,9 @@ import { scanGmail } from "@/lib/gmail-scan";
 import { syncLatestMyobRoster } from "@/lib/roster-sync";
 import { audit, activity } from "@/lib/audit";
 import { loadNotificationSettings } from "@/lib/notification-settings";
-import { requestSchema, type PendingAction } from "@/lib/intelligence/assistant-contract";
+import { requestSchema, pendingActionSchema, type PendingAction } from "@/lib/intelligence/assistant-contract";
+import { workflowRequest, splitWorkflow, stepSummary, workflowIssue, runWorkflow } from "@/lib/intelligence/workflow";
+import { planWithModel } from "@/lib/intelligence/workflow-planner";
 import { prepareConfirmation, consumeConfirmation, consumeLatestConfirmation } from "@/lib/intelligence/confirmations";
 import { buildMission } from "@/lib/intelligence/mission";
 import { answerWithOpenAI, openAIConfigured } from "@/lib/openai-provider";
@@ -504,7 +506,12 @@ function encodeRawEmail(input: { to: string; subject: string; message: string })
   return Buffer.from(raw).toString("base64url");
 }
 
-async function executeAction(userId: string, action: PendingAction) {
+async function executeAction(userId: string, action: PendingAction): Promise<{message:string}> {
+  if (action.type === "EXECUTE_WORKFLOW") {
+    const problem = workflowIssue(action.steps, new Date(), APP_TIMEZONE);
+    if (problem) return {message: problem + " No workflow actions were executed."};
+    return runWorkflow(action.steps, step => executeAction(userId, step));
+  }
   if (action.type === "SYNC_MYOB_ROSTER") {
     const result = await syncLatestMyobRoster(userId);
     return { message: `Roster sync complete: ${result.created || 0} new, ${result.updated || 0} changed, ${result.removed || 0} removed.` };
@@ -685,6 +692,43 @@ async function calendarConflictNotice(userId: string, action: CalendarPendingAct
   }
 }
 
+async function prepareWorkflow(userId: string, request: string) {
+  if (!request) return {message:"Tell me what to prepare. Example: Smart execute: create task Review invoices; remind me to call Sam tomorrow at 9 am; save note: Bring the invoice."};
+  const parts = splitWorkflow(request);
+  if (parts.length > 6) return {message:"Please limit a workflow to six actions. No actions were executed."};
+  const steps: Extract<PendingAction,{type:"EXECUTE_WORKFLOW"}>["steps"] = [];
+  let deterministic = true;
+  for (const part of parts) {
+    let action: PendingAction | null = null;
+    if (/^(?:please\s+)?(?:remind me|set\s+(?:(?:a|the)\s+)?(?:reminder|alarm)|wake me)\b/i.test(part) && hasExplicitTime(part) && !/\b(?:weekly|monthly|yearly|every (?!day\b)\w+|every \d+)\b/i.test(part)) {
+      action = reminderPreview(part);
+    } else if (/^(?:please\s+)?(?:create task|add task|make a task)\b/i.test(part)) {
+      action = taskPreview(part);
+    } else if (/^(?:please\s+)?(?:save|create|take|write|make|add)\s+(?:a\s+)?note\b/i.test(part)) {
+      const note = noteCreatePreview(part);
+      if (note && !note.needsContent) action = {type:"CREATE_NOTE",title:note.title,content:note.content};
+    }
+    // Compound sentences without separators need the planner, not a single lossy preview.
+    if (!action || /\b(?:and then|then (?:create|add|save|remind|set)|and (?:create|add|save|remind|set))\b/i.test(part)) {deterministic=false;break;}
+    steps.push(action);
+  }
+  let planned=steps;
+  if (!deterministic) {
+    const modelPlan=await planWithModel(request);
+    if (!modelPlan.steps) return {message:(modelPlan.question || "Specify the individual actions.") + "\nNo actions were executed. Start your updated request with Smart execute."};
+    planned=modelPlan.steps;
+  }
+  const validated = pendingActionSchema.safeParse({type:"EXECUTE_WORKFLOW",steps:planned});
+  if (!validated.success || validated.data.type !== "EXECUTE_WORKFLOW") return {message:"I could not validate all workflow actions. Nothing was executed."};
+  const problem=workflowIssue(validated.data.steps,new Date(),APP_TIMEZONE);
+  if(problem) return {message:problem+" Nothing was executed."};
+  return {
+    message:"Review this "+planned.length+"-step workflow. No actions have been executed yet.\n"+planned.map((step,i)=>(i+1)+". "+stepSummary(step)).join("\n\n")+"\nConfirm to execute in order. I will stop if a step fails.",
+    ...await prepareConfirmation(userId,validated.data),
+    engine:"tool",tool:"workflow",
+  };
+}
+
 export async function GET() {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -725,6 +769,9 @@ export async function POST(request: NextRequest) {
     }
 
     await db.setting.deleteMany({ where: { userId: session.user.id, key: "assistant_pending_action" } });
+
+    const workflow = workflowRequest(message);
+    if (workflow !== null) return NextResponse.json(await prepareWorkflow(session.user.id, workflow));
 
     if (isCommandBriefing(message)) return NextResponse.json(await commandBriefing(session.user.id));
     const taskTransition = parseTaskTransition(message);
@@ -940,7 +987,7 @@ export async function POST(request: NextRequest) {
       message: cloud?.text || localAnswer,
       engine: cloud ? "openai" : "local",
       model: cloud?.model,
-      suggestedPrompts: ["Daily command briefing", "Check my urgent emails", "Plan my day around my calendar", "Show my reminders"],
+      suggestedPrompts: ["Daily command briefing", "Smart execute: create task Review my priorities; save note: Review plan", "Plan my day around my calendar", "Show my reminders"],
     });
   } catch (error) {
     console.error("Assistant request failed", error);

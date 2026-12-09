@@ -1,5 +1,7 @@
 "use client";
 
+import { stepSummary } from "@/lib/intelligence/workflow";
+
 import { useEffect, useRef, useState } from "react";
 import { Crosshair, Mic, ShieldCheck, Square, X } from "lucide-react";
 import {
@@ -94,6 +96,7 @@ function stopIntent(text: string) {
 }
 
 function actionSummary(action: PendingAction) {
+  if (action.type === "EXECUTE_WORKFLOW") return "Execute "+action.steps.length+" workflow actions: "+action.steps.map(stepSummary).join("; ");
   if (action.type === "CREATE_REMINDER") {
     return `${action.mode === "ALARM" ? "Set alarm" : "Create reminder"} ${action.title}${action.recurrence === "DAILY" ? " every day" : ""}.`;
   }

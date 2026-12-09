@@ -1,5 +1,7 @@
 "use client";
 
+import { stepSummary } from "@/lib/intelligence/workflow";
+
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -863,7 +865,12 @@ export function AssistantChat({ settings }: { settings: AssistantSettings }) {
                 <strong>Review this before Zoro changes anything.</strong>
               </div>
               <div className="zoro-action-preview">
-                {pendingAction.type === "CREATE_TASK" ? (
+                {pendingAction.type === "EXECUTE_WORKFLOW" ? (
+                  <>
+                    <strong>Execute {pendingAction.steps.length} workflow actions</strong>
+                    {pendingAction.steps.map((step,index) => <p key={index} className="zoro-message-notice">{index+1}. {stepSummary(step)}</p>)}
+                  </>
+                ) : pendingAction.type === "CREATE_TASK" ? (
                   <>
                     <strong>Create task · {pendingAction.title}</strong>
                     <p>Priority: {pendingAction.priority}</p>
@@ -1039,7 +1046,12 @@ export function AssistantChat({ settings }: { settings: AssistantSettings }) {
                   <strong>Approve before Zoro changes anything.</strong>
                 </div>
                 <div className="zoro-voice-approval-body">
-                  {pendingAction.type === "CREATE_TASK" ? (
+                  {pendingAction.type === "EXECUTE_WORKFLOW" ? (
+                  <>
+                    <strong>Execute {pendingAction.steps.length} workflow actions</strong>
+                    {pendingAction.steps.map((step,index) => <p key={index} className="zoro-message-notice">{index+1}. {stepSummary(step)}</p>)}
+                  </>
+                ) : pendingAction.type === "CREATE_TASK" ? (
                     <>
                       <strong>{pendingAction.title}</strong>
                       <p>Create task · {pendingAction.priority} priority{pendingAction.dueAt ? " · " + new Date(pendingAction.dueAt).toLocaleString("en-AU") : ""}</p>
