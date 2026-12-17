@@ -3,6 +3,7 @@
   "private": true,
   "dependencies": {
     "three": "0.170.0",
-    "@neondatabase/serverless": "0.10.4"
+    "@neondatabase/serverless": "0.10.4",
+    "html2canvas": "1.4.1"
   }
 }
