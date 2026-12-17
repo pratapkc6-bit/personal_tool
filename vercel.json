@@ -2,5 +2,11 @@
   "framework": null,
   "installCommand": "npm --prefix render-engine install --no-audit --no-fund --ignore-scripts",
   "buildCommand": "mkdir -p mati-ghar/vendor && cp render-engine/node_modules/three/build/three*.js mati-ghar/vendor/",
-  "outputDirectory": "mati-ghar"
+  "outputDirectory": "mati-ghar",
+  "functions": {
+    "api/mati-workspace.js": {
+      "includeFiles": "render-engine/node_modules/@neondatabase/**",
+      "maxDuration": 15
+    }
+  }
 }
