@@ -1,0 +1,1 @@
+const handler=require('./mati-workspace');module.exports=(req,res)=>{req.query={...req.query,action:'google-callback'};return handler(req,res)};
