@@ -1,6 +1,6 @@
 {
   "framework": null,
-  "installCommand": "",
-  "buildCommand": "echo 'Mati Ghar static planner'",
+  "installCommand": "npm --prefix render-engine install --no-audit --no-fund --ignore-scripts",
+  "buildCommand": "mkdir -p mati-ghar/vendor && cp render-engine/node_modules/three/build/three*.js mati-ghar/vendor/",
   "outputDirectory": "mati-ghar"
 }
