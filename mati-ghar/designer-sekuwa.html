@@ -1,0 +1,83 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Mati Ghar · Tharu Village &amp; Sekuwa Courtyard</title><style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#f3ead9;color:#49372b;font:14px system-ui,sans-serif}body{display:flex;flex-direction:column;overflow:hidden}.bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:8px;background:#fffaf0;border-bottom:1px solid #d9c7ad}.bar button{font:inherit;font-weight:650;font-size:12px;min-height:40px;background:#fffaf0;color:#5c422d;border:1px solid #d8c3a5;border-radius:8px;padding:7px 12px;cursor:pointer}.bar button[aria-pressed=true]{background:#8c4f36;color:white;border-color:#8c4f36}.bar button:focus-visible{outline:3px solid #b58342;outline-offset:2px}#stage{position:relative;flex:1;min-height:0;overflow:hidden;touch-action:none}canvas{display:block;width:100%;height:100%;touch-action:none}#status{position:absolute;left:9px;bottom:9px;max-width:92%;padding:7px 9px;background:#fffaf0e8;border-radius:8px;font-size:11px;pointer-events:none}#error{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;background:#fffaf0}#error[hidden]{display:none}button:disabled{opacity:.45}.legend{margin-left:auto;font-size:11px;color:#72614b}@media(max-width:480px){.bar button{flex:1 1 auto;padding:6px 8px}.legend{display:none}}
+</style><script type="importmap">{"imports":{"three":"./vendor/three.module.js","three/addons/":"./vendor/addons/"}}</script></head><body><div class="bar" aria-label="3D view controls"><button id="orbit" aria-pressed="true">3D view</button><button id="front" aria-pressed="false">Entrance</button><button id="grill" aria-pressed="false">Sekuwa grill</button><button id="rear" aria-pressed="false">Rear huts</button><button id="plan" aria-pressed="false">Top view</button><button id="light" aria-pressed="false">Evening</button><button id="fit">Reset</button><span class="legend">6 × 30 m · view only</span></div><div id="stage"><div id="status">Loading the fixed 3D model…</div><div id="error" hidden></div></div>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+const stage=document.getElementById('stage'),status=document.getElementById('status');
+try{
+const scene=new THREE.Scene();scene.background=new THREE.Color('#e9dcc3');scene.fog=new THREE.Fog('#e9dcc3',65,140);
+const renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.2;stage.prepend(renderer.domElement);
+const camera=new THREE.PerspectiveCamera(43,1,.1,180);const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;controls.dampingFactor=.1;controls.minDistance=3;controls.maxDistance=75;controls.maxPolarAngle=Math.PI/2-.02;controls.enablePan=true;
+const hemi=new THREE.HemisphereLight('#fff0cd','#71694c',2.5);scene.add(hemi);const sun=new THREE.DirectionalLight('#ffdbab',3);sun.position.set(-15,25,12);sun.castShadow=true;sun.shadow.mapSize.set(1536,1536);Object.assign(sun.shadow.camera,{left:-24,right:24,top:24,bottom:-24,near:.5,far:75});sun.shadow.bias=-.0005;scene.add(sun);const world=new THREE.Group();scene.add(world);
+const mats={};function mat(c){if(!mats[c])mats[c]=new THREE.MeshStandardMaterial({color:c,roughness:.89});return mats[c]}
+const M={clay:'#bb7950',clay2:'#c68b61',base:'#a46c49',wood:'#6b472d',bamboo:'#b18c52',tile:'#9d4f36',straw:'#bc9861',cream:'#e6c99b',grass:'#74854f',path:'#b9a68a',green:'#526e3c',green2:'#79964b',leaf:'#446a39',white:'#efe1c2'};
+function mesh(g,c,x,y,z,parent=world){let m=new THREE.Mesh(g,typeof c==='string'?mat(c):c);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m}
+function box(w,h,d,x,y,z,c,p=world){return mesh(new THREE.BoxGeometry(w,h,d),c,x,y,z,p)}
+function cyl(r1,r2,h,x,y,z,c,p=world,n=12){return mesh(new THREE.CylinderGeometry(r1,r2,h,n),c,x,y,z,p)}
+function sphere(r,x,y,z,c,p=world,sx=1,sy=1,sz=1){let o=mesh(new THREE.SphereGeometry(r,10,8),c,x,y,z,p);o.scale.set(sx,sy,sz);return o}
+function beam(a,b,r,c,p=world){let av=new THREE.Vector3(...a),bv=new THREE.Vector3(...b),v=bv.clone().sub(av),mid=av.clone().add(bv).multiplyScalar(.5);let o=cyl(r,r,v.length(),mid.x,mid.y,mid.z,c,p,8);o.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),v.normalize());return o}
+function slab(w,d,x,z,c,h=.05){return box(w,h,d,x,h/2,z,c)}
+function group(x,z){let g=new THREE.Group();g.position.set(x,0,z);world.add(g);return g}
+function gable(p,w,d,eave,rise,c){let shape=new THREE.Shape();shape.moveTo(-w/2,eave);shape.lineTo(0,eave+rise);shape.lineTo(w/2,eave);shape.closePath();let g=new THREE.ExtrudeGeometry(shape,{depth:.1,bevelEnabled:false});mesh(g,M.clay2,0,0,-d/2+.12,p);mesh(g,M.clay2,0,0,d/2-.12,p);let len=Math.hypot(w/2,rise),a=Math.atan2(rise,w/2);for(let side of [-1,1]){let roof=box(len,.12,d,side*w/4,eave+rise/2,0,c,p);roof.rotation.z=-side*a;for(let k=0;k<=Math.floor(d/.22);k++){let zz=-d/2+.11+k*.22;for(let j=0;j<5;j++){let f=(j+.5)/5,xx=side*w/2*f,yy=eave+rise*(1-f)+.083;let tile=box(len/5+.025,.035,.18,xx,yy,zz,(k+j)%5===0?'#b66746':c,p);tile.rotation.z=-side*a;}}}beam([0,eave+rise+.06,-d/2],[0,eave+rise+.06,d/2],.075,M.tile,p);}
+const glow=new THREE.MeshStandardMaterial({color:'#f6c978',emissive:'#ffad42',emissiveIntensity:.8,roughness:.7});const lamps=[];
+function lantern(x,y,z,p=world){cyl(.1,.12,.21,x,y,z,M.wood,p,8);let m=mesh(new THREE.CylinderGeometry(.083,.083,.15,8),glow,x,y-.005,z,p);m.castShadow=false;let light=new THREE.PointLight('#ffae51',0,3.5,2);light.position.set(x,y,z);p.add(light);lamps.push(light);}
+function chair(x,z,p=world,rot=0){let g=new THREE.Group();g.position.set(x,0,z);g.rotation.y=rot;p.add(g);box(.34,.07,.34,0,.43,0,M.wood,g);for(let a of [-.12,.12])for(let b of [-.12,.12])box(.035,.43,.035,a,.215,b,M.wood,g);box(.34,.29,.045,0,.63,-.15,M.bamboo,g);}
+function table(x,z,p=world,r=.38){cyl(r,r,.07,x,.72,z,M.wood,p,16);cyl(.055,.055,.68,x,.35,z,M.wood,p);for(let a of [0,Math.PI/2,Math.PI,Math.PI*1.5])chair(x+Math.cos(a)*.61,z+Math.sin(a)*.61,p,Math.PI/2-a);cyl(.06,.07,.11,x,.81,z,'#d49a5d',p);}
+function pot(x,z,s=1,p=world){cyl(.16*s,.12*s,.27*s,x,.14*s,z,'#b16b48',p);for(let k=0;k<7;k++){let a=k*Math.PI*2/7;let o=sphere(.19*s,x+Math.cos(a)*.13*s,.38*s+(k%2)*.09*s,z+Math.sin(a)*.13*s,k%2?M.green:M.green2,p,.35,1.6,.65);o.rotation.z=Math.sin(a)*.65;o.rotation.x=Math.cos(a)*.65;}}
+function bush(x,z,r=.18){sphere(r,x,r*.75,z,M.green,world,1,1,1);for(let k=0;k<3;k++)sphere(r*.48,x+Math.cos(k*2.1)*r*.55,r*1.15,z+Math.sin(k*2.1)*r*.55,k%2?'#d6a04b':'#c26763');}
+function plantBed(x,z,d){slab(.28,d,x,z,'#8a6b48',.08);for(let a=-d/2+.17;a<d/2;a+=.36)bush(x,z+a,.115)}
+function windowFront(p,x,z,y=1.35){box(.61,.88,.055,x,y,z,M.wood,p);box(.47,.71,.065,x,y,z+.035,'#80603b',p);for(let a of [-.13,0,.13])box(.025,.71,.08,x+a,y,z+.065,M.bamboo,p);box(.49,.03,.08,x,y,z+.065,M.bamboo,p);}
+function roofHut(p,r=1.18){let roof=cyl(.015,r,1.04,0,2.35,0,M.straw,p,36);for(let i=0;i<30;i++){let a=i*Math.PI*2/30;beam([0,2.9,0],[Math.cos(a)*r,1.83,Math.sin(a)*r],.012,'#9c7a49',p)}}
+function hut(x,z,i){let p=group(x,z);cyl(1.12,1.12,.13,0,.065,0,M.base,p,30);for(let k=0;k<20;k++){let a=k*Math.PI*2/20;if(k>=3&&k<=6)continue;let wall=box(.35,1.65,.12,Math.cos(a)*.99,.96,Math.sin(a)*.99,i%2?M.clay:M.clay2,p);wall.rotation.y=-a-Math.PI/2;}for(let a of [.95,2.19])cyl(.055,.055,1.85,Math.cos(a)*1.04,.98,Math.sin(a)*1.04,M.wood,p);roofHut(p);table(0,0,p,.33);lantern(0,1.65,.35,p);pot(-.8,1.15,.65,p);return p;}
+// exact 6 x 30 m plot: road at z=+15, rear z=-15.
+slab(6,30,0,0,M.grass,.12);box(6.06,.16,30.06,0,-.1,0,'#9c7953');box(13,.04,4,0,-.03,17,'#c3ad8a');box(70,.08,85,0,-.28,0,'#a2a47d');
+// continuous side access path (1.2 m wide).
+slab(1.2,22.4,2.15,-3.65,M.path,.14);slab(1.25,6.6,0,11.1,M.path,.14);slab(2.3,1.2,1.05,7.55,M.path,.14);slab(1.5,1.0,.95,-3.55,M.path,.14);for(let z of [-6.9,-10.05,-13.2])slab(2.4,1.0,.85,z,M.path,.14);
+// bamboo fencing along both boundaries, front access opening.
+for(let side of [-1,1]){let x=side*2.92;for(let z=-14.85;z<=14.9;z+=.32)cyl(.034,.04,.94,x,.54,z,M.bamboo,world,8);for(let y of [.31,.78])beam([x,y,-14.9],[x,y,14.9],.035,M.wood);}
+for(let side of [-1,1]){for(let x=side*1.0;Math.abs(x)<2.95;x+=side*.25)cyl(.035,.035,.9,x,.52,14.78,M.bamboo);for(let y of [.3,.74])beam([side*1.03,y,14.78],[side*2.92,y,14.78],.034,M.wood);}
+for(let x of [-.98,.98]){box(.43,1.1,.43,x,.62,14.4,M.clay);cyl(.075,.075,1.65,x,1.86,14.4,M.bamboo);lantern(x,2.34,14.33);pot(x*1.48,13.95,.95);}
+beam([-1.46,2.72,14.4],[1.46,2.72,14.4],.09,M.wood);box(2.13,.42,.095,0,2.46,14.46,M.wood);
+const signCanvas=document.createElement('canvas');signCanvas.width=512;signCanvas.height=128;const ctx=signCanvas.getContext('2d');ctx.fillStyle='#70442b';ctx.fillRect(0,0,512,128);ctx.fillStyle='#f5d79a';ctx.textAlign='center';ctx.font='bold 50px Georgia';ctx.fillText('Mati Ghar',256,57);ctx.font='23px sans-serif';ctx.fillText('RESTAURANT',256,95);const signTex=new THREE.CanvasTexture(signCanvas);signTex.colorSpace=THREE.SRGBColorSpace;mesh(new THREE.PlaneGeometry(2.07,.40),new THREE.MeshStandardMaterial({map:signTex,roughness:1}),0,2.46,14.515);
+// front garden, two outdoor tables with clear central path.
+for(let x of [-1.69,1.49]){table(x,10.6);cyl(.025,.025,2.05,x,1.08,10.6,M.wood);cyl(.03,.78,.37,x,2.09,10.6,M.cream,world,16);}
+for(let x of [-.77,.77]){plantBed(x,11.5,4.8);for(let z of [9.2,12.2,13.6]){cyl(.038,.045,.55,x,.32,z,M.wood);lantern(x,.68,z);}}
+for(let z of [8.3,5.0,1.6,-6.0,-9.7,-13.7]){pot(-2.58,z,.8);pot(2.83,z,.55);}
+// traditional long house, width 3.5, body length 7.1, veranda at front.
+let h=group(-.76,2.4);box(3.76,.18,7.5,0,.09,0,M.base,h);box(.18,2.35,7.1,-1.66,1.355,0,M.clay,h);box(.18,2.35,7.1,1.66,1.355,0,M.clay2,h);box(3.4,2.35,.18,0,1.355,-3.46,M.clay,h);
+for(let x of [-1.29,1.29])box(.83,2.35,.2,x,1.355,3.46,M.clay,h);box(1.74,.34,.2,0,2.36,3.46,M.clay,h);
+for(let z of [-2.5,-.85,.8,2.45]){let w=box(.06,.78,.70,1.765,1.52,z,M.wood,h);box(.07,.64,.56,1.801,1.52,z,'#a37d4a',h);for(let k of [-.18,0,.18])box(.08,.64,.028,1.845,1.52,z+k,M.bamboo,h);}
+for(let x of [-1.26,1.26])windowFront(h,x,3.58,1.55);
+for(let z=-3.3;z<3.4;z+=.38){box(.025,.09,.22,1.765,.41,z,M.white,h);}
+gable(h,4.0,7.85,2.53,1.25,M.tile);
+box(3.72,.18,1.74,0,.09,4.42,M.base,h);for(let x of [-1.62,1.62])cyl(.065,.065,2.28,x,1.23,5.11,M.bamboo,h);let aw=box(3.89,.14,1.97,0,2.47,4.45,M.straw,h);aw.rotation.x=.12;for(let x of [-1.58,-.95,-.32,.32,.95,1.58])beam([x,2.55,3.45],[x,2.35,5.42],.027,M.wood,h);for(let x of [-1.0,1.0]){table(x,4.25,h,.30);lantern(x,2.12,4.63,h);}for(let z of [-1.4,1.3])table(0,z,h,.43);box(1.0,.92,.46,-.77,.65,-2.94,M.wood,h);box(.95,.70,.48,.70,.51,-2.94,'#898077',h);box(1.45,.09,.43,0,.045,5.57,M.base,h);pot(-1.7,5.1,.85,h);pot(1.7,5.1,.85,h);
+// three rear huts along the length, with a side walkway.
+// Open-air masonry sekuwa courtyard; hot equipment separated from guest path.
+const grill=group(-.75,-3.75);
+box(3.1,.14,2.85,0,.07,0,'#b7a18c',grill);
+box(2.60,.92,.18,0,.60,-1.26,M.base,grill);
+box(.18,.92,1.6,-1.46,.60,-.49,M.base,grill);
+// Brick hearth and steel charcoal trough, 1.42 x 0.65 m.
+box(1.58,.67,.76,-.34,.475,-.75,'#a35f45',grill);
+for(let j=0;j<3;j++)for(let k=0;k<6;k++)box(.23,.013,.018,-.94+k*.24,.28+j*.18,-.36,'#d6b39a',grill);
+box(1.44,.16,.65,-.34,.89,-.75,'#333333',grill);
+box(1.30,.035,.50,-.34,.984,-.75,'#252525',grill);
+for(let k=0;k<10;k++){let x=-.94+k*.13;beam([x,1.02,-1.04],[x,1.02,-.31],.012,'#777b7b',grill);for(let j=0;j<3;j++)sphere(.043,x,.997,-.95+j*.18,(k+j)%4===0?'#b94b24':'#443a32',grill,.9,.5,1);}
+for(let k=0;k<4;k++){let x=-.85+k*.30;beam([x,1.06,-1.03],[x,1.06,-.15],.013,'#b7b9b7',grill);for(let j=0;j<3;j++)box(.15,.09,.14,x,1.11,-.92+j*.20,'#9f502b',grill);}
+// Separate washable prep counter and sink, away from hot trough.
+box(.75,.75,.65,.92,.515,-.75,'#8c7c6c',grill);box(.83,.08,.72,.92,.93,-.75,'#a4abad',grill);box(.48,.02,.43,.92,.98,-.75,'#555f60',grill);
+beam([1.19,.98,-.99],[1.19,1.20,-.99],.018,'#bfc5c7',grill);beam([1.19,1.20,-.99],[.99,1.20,-.85],.018,'#bfc5c7',grill);
+box(.55,.08,.42,-1.04,.91,.49,'#9c9b93',grill);box(.46,.75,.35,-1.04,.52,.49,M.base,grill);
+cyl(.075,.075,.36,1.22,.32,.85,'#a94534',grill);
+const gc=document.createElement('canvas');gc.width=512;gc.height=128;const gx=gc.getContext('2d');gx.fillStyle='#70442b';gx.fillRect(0,0,512,128);gx.fillStyle='#f5d79a';gx.font='bold 52px Georgia';gx.textAlign='center';gx.fillText('SEKUWA GRILL',256,81);const gt=new THREE.CanvasTexture(gc);gt.colorSpace=THREE.SRGBColorSpace;box(1.55,.33,.06,0,1.68,-1.26,M.wood,grill);for(let x of [-.72,.72])box(.045,.75,.045,x,1.20,-1.26,'#6c625a',grill);mesh(new THREE.PlaneGeometry(1.48,.29),new THREE.MeshStandardMaterial({map:gt}),0,1.68,-1.222,grill);
+hut(-.92,-6.9,0);hut(-.92,-10.05,1);hut(-.92,-13.2,2);
+for(let z of [-6.0,-8.45,-11.65,-14.65]){plantBed(-2.58,z,.65);cyl(.035,.035,.6,1.36,.36,z,M.wood);lantern(1.36,.77,z);}
+for(let z of [-6,-10,6]){let x=-2.66;cyl(.045,.06,1.35,x,.75,z,M.wood);sphere(.35,x,1.47,z,M.green,world,.8,1.1,.85);sphere(.24,x+.15,1.30,z+.12,M.green2);}
+let day=true;function lighting(){scene.background.set(day?'#e9dcc3':'#433b3b');scene.fog.color.copy(scene.background);hemi.intensity=day?2.5:.9;sun.intensity=day?3:.65;sun.color.set(day?'#ffdbab':'#f2b981');glow.emissiveIntensity=day?.4:2.1;lamps.forEach(l=>l.intensity=day?0:1.15);renderer.toneMappingExposure=day?1.2:1.1;document.getElementById('light').textContent=day?'Evening':'Daylight';document.getElementById('light').setAttribute('aria-pressed',String(!day));}
+function view(mode){const a=stage.clientWidth/Math.max(1,stage.clientHeight),scale=a<.8?1.25:1;let pos,target;if(mode==='front'){pos=[6,3.4,21];target=[-.15,1.2,7.8]}else if(mode==='grill'){pos=[6,4,-6.8];target=[-.75,.85,-3.75]}else if(mode==='rear'){pos=[7,7,-16];target=[-.3,1,-9.5]}else if(mode==='plan'){pos=[0,38*scale,.01];target=[0,0,0]}else{pos=[17*scale,24*scale,29*scale];target=[0,.5,0]}camera.position.set(...pos);controls.target.set(...target);controls.update();for(let id of ['orbit','front','grill','rear','plan'])document.getElementById(id).setAttribute('aria-pressed',String(id===mode));}
+function resize(){let w=Math.max(1,stage.clientWidth),h=Math.max(1,stage.clientHeight);renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
+for(let id of ['orbit','front','grill','rear','plan'])document.getElementById(id).onclick=()=>view(id);document.getElementById('fit').onclick=()=>view('orbit');document.getElementById('light').onclick=()=>{day=!day;lighting()};new ResizeObserver(resize).observe(stage);resize();view('orbit');lighting();status.textContent='Drag to rotate · pinch to zoom · two fingers to pan · fixed concept';
+let raf;function render(){raf=requestAnimationFrame(render);controls.update();renderer.render(scene,camera)}render();window.addEventListener('pagehide',()=>{cancelAnimationFrame(raf);renderer.dispose();controls.dispose();});
+}catch(e){let el=document.getElementById('error');el.hidden=false;el.textContent='3D viewer unavailable on this browser. Try Safari or Chrome with WebGL enabled.';console.error(e);}
+</script></body></html>
